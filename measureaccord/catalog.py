@@ -71,6 +71,25 @@ def period(row):
         raise ValueError("invalid half-open time period")
 
 
+UNCERTAINTY_FIELDS = ("standard_uncertainty", "expanded_uncertainty", "coverage_factor")
+
+
+def uncertainty_fields(row):
+    """Accept either a legacy standard uncertainty or an expanded U/k statement.
+
+    The two shapes are mutually exclusive and an expanded statement always carries a
+    positive coverage factor, so legacy certificates and proofs keep their old shape.
+    """
+    present = {name for name in UNCERTAINTY_FIELDS if name in row}
+    if present == {"standard_uncertainty"}:
+        return False
+    if present == {"expanded_uncertainty", "coverage_factor"}:
+        return True
+    raise ValueError(
+        "provide either standard_uncertainty or both expanded_uncertainty and coverage_factor"
+    )
+
+
 def lookup(db, kind, key):
     row = db.execute("SELECT body FROM records WHERE kind = ? AND id = ?",
                      (kind, identifier(key))).fetchone()
@@ -94,8 +113,13 @@ def validate(db, kind, row):
         lookup(db, "labs", row["lab"])
         metrology.bounds(row, row["unit"])
     elif kind == "certificates":
-        fields(row, "id", "source", "target", "issuer", "input_unit", "output_unit",
-               "min", "max", "scale", "offset", "standard_uncertainty", "from", "until")
+        base = {"id", "source", "target", "issuer", "input_unit", "output_unit",
+                "min", "max", "scale", "offset", "from", "until"}
+        expected = (base | {"standard_uncertainty"},
+                    base | {"expanded_uncertainty", "coverage_factor"})
+        if set(row) not in expected:
+            raise ValueError("certificate needs standard_uncertainty or "
+                             "expanded_uncertainty with coverage_factor")
         source = lookup(db, "instruments", row["source"])
         target = lookup(db, "instruments", row["target"])
         lookup(db, "labs", row["issuer"])
@@ -108,7 +132,12 @@ def validate(db, kind, row):
         if not metrology.number(row["scale"]):
             raise ValueError("scale cannot be zero")
         metrology.number(row["offset"])
-        metrology.uncertainty(row["standard_uncertainty"], row["output_unit"])
+        expanded = uncertainty_fields(row)
+        if expanded:
+            metrology.coverage_factor(row["coverage_factor"])
+            metrology.uncertainty_basis(row, row["output_unit"])
+        else:
+            metrology.uncertainty(row["standard_uncertainty"], row["output_unit"])
         period(row)
     elif kind == "recognitions":
         fields(row, "id", "acceptor", "issuer", "dimension", "from", "until")
@@ -120,8 +149,17 @@ def validate(db, kind, row):
             raise ValueError("a lab already recognizes its own certificates")
         period(row)
     elif kind == "readings":
-        fields(row, "id", "instrument", "unit", "value", "standard_uncertainty", "observed_at")
+        base = {"id", "instrument", "unit", "value", "observed_at"}
+        expected = (base | {"standard_uncertainty"},
+                    base | {"expanded_uncertainty", "coverage_factor"})
+        if set(row) not in expected:
+            raise ValueError("reading needs standard_uncertainty or "
+                             "expanded_uncertainty with coverage_factor")
         same_dimension(row["unit"], lookup(db, "instruments", row["instrument"]))
+        expanded = uncertainty_fields(row)
+        if expanded:
+            metrology.coverage_factor(row["coverage_factor"])
+            metrology.uncertainty_basis(row, row["unit"])
         metrology.from_reading(row)
         row["observed_at"] = moment(row["observed_at"])
     elif kind == "revocations":

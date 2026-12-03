@@ -1,0 +1,68 @@
+{
+  "records": [
+    {
+      "resource": "labs",
+      "body": {
+        "id": "review",
+        "name": "Orchard Metrology"
+      }
+    },
+    {
+      "resource": "instruments",
+      "body": {
+        "id": "probe",
+        "lab": "review",
+        "unit": "mm",
+        "min": "0",
+        "max": "100"
+      }
+    },
+    {
+      "resource": "instruments",
+      "body": {
+        "id": "gauge",
+        "lab": "review",
+        "unit": "mm",
+        "min": "0",
+        "max": "100"
+      }
+    },
+    {
+      "resource": "certificates",
+      "body": {
+        "id": "P-EXPANDED",
+        "source": "probe",
+        "target": "gauge",
+        "issuer": "review",
+        "input_unit": "mm",
+        "output_unit": "mm",
+        "min": "0",
+        "max": "100",
+        "scale": "1",
+        "offset": "0",
+        "expanded_uncertainty": "0.30",
+        "coverage_factor": "2",
+        "from": "2026-01-01T00:00:00Z",
+        "until": "2027-01-01T00:00:00Z"
+      }
+    },
+    {
+      "resource": "readings",
+      "body": {
+        "id": "run-expanded",
+        "instrument": "probe",
+        "unit": "mm",
+        "value": "50",
+        "expanded_uncertainty": "0.20",
+        "coverage_factor": "2",
+        "observed_at": "2026-06-01T08:00:00Z"
+      }
+    }
+  ],
+  "query": {
+    "reading": "run-expanded",
+    "target": "gauge",
+    "acceptor": "review",
+    "at": "2026-06-02T00:00:00Z"
+  }
+}

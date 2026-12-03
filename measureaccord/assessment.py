@@ -32,12 +32,16 @@ def evaluate(snapshot, query):
 
     dimension = metrology.unit(source["unit"]).dimension
     observed = metrology.from_reading(reading)
+    observed_evidence = observed.evidence()
+    observed_basis = metrology.uncertainty_basis(reading, reading["unit"])
+    if observed_basis is not None:
+        observed_evidence["uncertainty_basis"] = observed_basis
     result = {
         "cutoff": snapshot.cutoff,
         "request": query,
         "observed_at": reading["observed_at"],
         "canonical_unit": CANONICAL_UNITS[dimension],
-        "observed": observed.evidence(),
+        "observed": observed_evidence,
         "paths": [],
         "rejections": [],
     }
@@ -88,7 +92,7 @@ def evaluate(snapshot, query):
             elif not metrology.bounds(certificate, certificate["input_unit"]).covers(signal.envelope):
                 reason = "certificate_range_exceeded"
             else:
-                output = metrology.apply_certificate(signal, certificate)
+                output, output_basis = metrology.apply_certificate(signal, certificate)
                 if not instrument_range(snapshot.get("instruments", destination)).covers(output.envelope):
                     reason = "destination_range_exceeded"
             if reason:
@@ -102,12 +106,15 @@ def evaluate(snapshot, query):
                 rejections.append(item)
                 continue
             budget.visit(len(rights))
+            output_evidence = output.evidence()
+            if output_basis is not None:
+                output_evidence["uncertainty_basis"] = output_basis
             step = {
                 "certificate": key,
                 "issuer": certificate["issuer"],
                 "recognition_paths": [list(path) for path in rights],
                 "input": signal.evidence(),
-                "output": output.evidence(),
+                "output": output_evidence,
             }
             pending.append((destination, visited | {destination}, output, (*steps, step)))
 

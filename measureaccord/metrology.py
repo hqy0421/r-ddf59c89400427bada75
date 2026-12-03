@@ -61,6 +61,60 @@ def uncertainty(value, code):
         return n * unit(code).scale
 
 
+def coverage_factor(value):
+    n = number(value)
+    if n <= 0:
+        raise ValueError("coverage factor must be positive")
+    return n
+
+
+def is_expanded(row):
+    """An expanded statement carries expanded uncertainty plus a positive coverage factor.
+
+    Legacy records carry standard_uncertainty only and keep their original meaning,
+    so historical proofs replay identically.
+    """
+    return "expanded_uncertainty" in row or "coverage_factor" in row
+
+
+def standard_uncertainty(row, code):
+    """Restore the standard uncertainty from one source's own statement.
+
+    An expanded statement is divided by that source's positive coverage factor before
+    any scaling or combination. Legacy statements are already standard uncertainties.
+    """
+    if is_expanded(row):
+        factor = coverage_factor(row["coverage_factor"])
+        stated = number(row["expanded_uncertainty"])
+        if stated < 0:
+            raise ValueError("uncertainty must be nonnegative")
+        with localcontext(prec=PRECISION):
+            return stated * unit(code).scale / factor
+    return uncertainty(row["standard_uncertainty"], code)
+
+
+def uncertainty_basis(row, code):
+    """Document how the canonical standard uncertainty was derived."""
+    if not is_expanded(row):
+        return None
+    factor = coverage_factor(row["coverage_factor"])
+    stated = number(row["expanded_uncertainty"])
+    if stated < 0:
+        raise ValueError("uncertainty must be nonnegative")
+    definition = unit(code)
+    with localcontext(prec=PRECISION):
+        canonical_expanded = stated * definition.scale
+        canonical_standard = canonical_expanded / factor
+    return {
+        "stated_uncertainty": row["expanded_uncertainty"],
+        "stated_unit": code,
+        "coverage_factor": row["coverage_factor"],
+        "canonical_expanded_uncertainty": shown(canonical_expanded),
+        "canonical_standard_uncertainty": shown(canonical_standard),
+        "rule": "expanded_uncertainty_divided_by_coverage_factor",
+    }
+
+
 def shown(value):
     return format(value, "f")
 
@@ -104,17 +158,25 @@ class Signal:
 def from_reading(record):
     return Signal(
         absolute(record["value"], record["unit"]),
-        uncertainty(record["standard_uncertainty"], record["unit"]),
+        standard_uncertainty(record, record["unit"]),
     )
 
 
 def apply_certificate(signal, certificate):
-    """Coefficients are in canonical dimensions, regardless of submitted range units."""
+    """Coefficients are in canonical dimensions, regardless of submitted range units.
+
+    The certificate is its own uncertainty source: an expanded statement is reduced to
+    a standard uncertainty with its own coverage factor before the root-sum-of-squares
+    combination. All arithmetic keeps full precision; only emitted evidence is rounded.
+    """
     with localcontext(prec=PRECISION):
         scale = number(certificate["scale"])
         offset = number(certificate["offset"])
-        extra = uncertainty(certificate["standard_uncertainty"], certificate["output_unit"])
-        return Signal(
-            signal.value * scale + offset,
-            ((signal.standard * scale) ** 2 + extra ** 2).sqrt(),
-        )
+        extra = standard_uncertainty(certificate, certificate["output_unit"])
+        combined = ((signal.standard * scale) ** 2 + extra ** 2).sqrt()
+        output = Signal(signal.value * scale + offset, combined)
+        basis = uncertainty_basis(certificate, certificate["output_unit"])
+        if basis is not None:
+            basis["combined_standard_uncertainty"] = shown(combined)
+            basis["rule"] = "expanded_uncertainty_divided_by_coverage_factor_then_rss"
+        return output, basis
